@@ -1,0 +1,56 @@
+.whiteboard__container {
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  background: #ffffff; /* Changed from #0c0f19 to #ffffff (white) */
+  border: 1px solid #222534;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.whiteboard__canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+/* Background style classes for different background types */
+.whiteboard__container.grid-bg {
+  background: #f0f0f0;
+}
+
+.whiteboard__container.blackboard-bg {
+  background: #2c3e50;
+}
+
+.whiteboard__container.paper-bg {
+  background: #ecf0f1;
+}
+
+.whiteboard__container.white-bg {
+  background: #ffffff;
+}
+
+/* Command input styles */
+.command-input {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  padding: 8px 12px;
+  border: 1px solid #ccc;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  font-size: 14px;
+  width: 250px;
+  outline: none;
+}
+
+.command-input:focus {
+  border-color: #007bff;
+  box-shadow: 0 0 0 2px rgba(0, 123, 255, 0.25);
+}

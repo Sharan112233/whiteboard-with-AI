@@ -1,0 +1,63 @@
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+  border-radius: 12px;
+}
+
+.toolbar__group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar__label {
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.toolbar__value {
+  color: var(--muted);
+  min-width: 36px;
+  text-align: right;
+}
+
+.toolbar__spacer {
+  flex: 1;
+}
+
+.btn {
+  border: 1px solid var(--border);
+  background: #141723;
+  color: var(--text);
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.btn:hover { filter: brightness(1.1); }
+
+.btn--primary {
+  background: var(--primary);
+  border-color: #3a6fe0;
+  color: white;
+}
+
+.btn--ghost {
+  background: transparent;
+}
+
+.prompt__input {
+  min-width: 280px;
+  max-width: 520px;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #0f1320;
+  color: var(--text);
+  padding: 8px 10px;
+  outline: none;
+}

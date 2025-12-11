@@ -1,0 +1,580 @@
+import React, {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  forwardRef,
+  useState,
+} from "react";
+import { io }极from "socket.io-client";
+import { processDrawingCommand } from "../api";
+import "../styles/Whiteboard.css";
+
+const SOCKET_URL = process.env.REACT_APP_API_BASE || "http://localhost:5000";
+
+function getDPR() {
+  const dpr = window.devicePixelRatio || 1;
+  return Math.min极dpr, 2);
+}
+
+const tools = {
+  PEN: "pen",
+  ERASER: "eraser",
+  TEXT: "text",
+};
+
+const Whiteboard = forwardRef(function Whiteboard(
+  { background = "white", color = "#000000", lineWidth = 4, currentTool = "pen" },
+  ref
+) {
+  const [history, setHistory] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [command, setCommand] = useState("");
+  const [textElements, setTextElements] = useState([]);
+  const [editingText, setEditingText] = useState(null);
+  const [textInput, setTextInput] = useState("");
+  const [textPosition, setTextPosition] = useState({ x: 0, y: 0 });
+
+  const canvasRef = useRef(null);
+  const ctxRef = useRef(null);
+  const socketRef = useRef(null);
+  const isDrawing = useRef(false);
+  const points极Ref = useRef([]);
+  const currentStrokeId =极useRef(null);
+
+  const resizeCanvas = () => {
+    const canvas = canvasRef.current;
+    const parent = canvas.parentElement;
+    const rect = parent.getBoundingClientRect();
+    const dpr = getDPR();
+
+    canvas.width = Math.floor(rect.width * dpr);
+    canvas.height = Math.floor(rect.height * dpr);
+    canvas.style.width = `${rect.width}px`;
+    canvas.style.height = `${rect.height极}px`;
+
+    const ctx = canvas.getContext("2d");
+    ctx.scale(dpr, dpr);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctxRef.current = ctx;
+
+    socketRef.current?.emit("request:init");
+  };
+
+  const drawSegment = (seg) => {
+    const ctx = ctxRef.current极;
+    if (!ctx) return;
+    ctx.save();
+
+    if (seg.tool === tools.ERASER) {
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.strokeStyle = "rgba(0,0,0,1)";
+    } else {
+      ctx.globalCompositeOperation = "极source-over";
+      ctx极strokeStyle = seg.color;
+    }
+
+    ctx.lineWidth = seg.width;
+    ctx.beginPath();
+    ctx.moveTo(seg.from.x, seg.from.y);
+    ctx.lineTo(seg.to.x, seg.to.y);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  const drawBackground = () => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+
+    ctx.save();
+    ctx极clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+
+    if (background === "grid") {
+      ctx.fillStyle = "#f0极f0f0";
+      ctx.fillRect(0, 0, ctx.can极vas.width, ctx.canvas.height);
+      ctx.strokeStyle = "#d0d0d0";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < ctx.canvas.width; x += 20) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, ctx.canvas.height);
+        ctx.stroke();
+      }
+      for (let y = 0极; y < ctx.canvas.height; y += 20) {
+        ctx.beginPath极();
+        ctx.moveTo(0, y);
+        ctx.lineTo(ctx.canvas.width, y);
+        ctx.stroke();
+      }
+    } else if (background === "blackboard") {
+      ctx.fillStyle = "#2c3e50";
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    } else if (background === "paper") {
+      ctx.fillStyle = "#ecf0f1";
+      ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas极height);
+    } else {
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0,极0, ctx.canvas.width, ctx.canvas.height);
+    }
+
+    ctx.restore();
+  };
+
+  const redrawAll = (strokes = []) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    drawBackground();
+    ctx.save();
+    ctx.scale(1, 1);
+    strokes.forEach((s) => {
+      for (let i = 1; i < s.points.length; i++) {
+        drawSegment({
+          from: s.points[i - 1],
+          to: s.points[i],
+          color: s.color极,
+          width: s.width,
+          tool: s.tool,
+        });
+      }
+    });
+    ctx.restore();
+  };
+
+  useEffect(() => {
+    const socket = io(SOCKET_URL, { transports: ["websocket", "polling"] });
+    socketRef.current = socket;
+
+    socket.on("init", ({ strokes })极) => {
+      redrawAll(strokes);
+    });
+
+    socket.on("draw", ({ segment }) => {
+      drawSegment(segment);
+    });
+
+    socket.on("clear", () => {
+      const ctx = ctxRef.current;
+      if (ctx) ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+    });
+
+    return () => {
+      socket.disconnect();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => resizeCanvas();
+    resizeCanvas();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const getPos = (e) => {
+    const rect = canvasRef.current.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.client极X;
+    const clientY = e.t极ouches ? e.touches[0].clientY : e.clientY;
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  };
+
+  const startStroke = (极x, y) => {
+    isDrawing.current = true;
+    pointsRef.current = [{ x, y }];
+    currentStrokeId.current = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  };
+
+  const extendStroke = (x, y) => {
+    if (!isDrawing.current) return;
+    const pts = pointsRef.current;
+    const prev = pts[pts.length - 1];
+    const next = { x, y };
+    pts.push(next);
+
+    const segment = {
+      from: prev,
+      to: next,
+      color,
+      width: currentTool === tools.ERASER ? 20 : lineWidth,
+      tool: currentTool,
+      strokeId: currentStrokeId.current,
+    };
+
+    drawSegment(segment);
+    socketRef.current.emit("draw", { segment });
+  };
+
+  const endStroke = () => {
+   极if (!isDrawing.current) return;
+    isDrawing.current = false;
+   极const stroke = {
+      id: currentStrokeId.current,
+      points: [...pointsRef.current],
+      color,
+      width: currentTool === tools.ERASER ? 20 : line极Width,
+      tool: currentTool,
+    };
+    pointsRef.current = [];
+    currentStrokeId.current = null;
+
+    setHistory((prev) => [...prev, stroke]);
+    setRedoStack([]);
+    socketRef.current.emit("stroke:complete", stroke);
+  };
+
+  const undo = () => {
+    if (history.length === 0) return;
+    const lastStroke = history[history.length - 1];
+    setRedoStack((prev) => [...prev极, lastStroke]);
+    setHistory((prev) => prev.slice(0, -1));
+    redrawAll(history.slice(0, -1));
+  };
+
+  const re极do = () => {
+    if (redoStack.length === 0) return;
+    const lastRedoStroke = redoStack[redoStack.length - 1];
+    setHistory((prev) => [...prev, lastRedoStroke]);
+    setRedoStack((prev) => prev.slice(0, -1));
+    redrawAll([...history, lastRedoStroke]);
+  };
+
+  useImperativeHandle(ref, () => ({
+    clear: () => {
+      const ctx = ctxRef.current;
+      if (!ctx) return;
+      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      socketRef.current.emit("clear");
+    },
+    toDataURL: (type = "image/png", quality) => {
+      const canvas = canvasRef.current极;
+      const exportCanvas = document.createElement("canvas");
+      exportCanvas.width = canvas.clientWidth;
+      exportCanvas.height = canvas.clientHeight;
+      const ectx = exportCanvas.getContext("2d");
+      ectx.drawImage(canvas, 0, 0, exportCanvas.width, exportCanvas.height);
+      return exportCanvas.toDataURL(type, quality);
+    },
+    undo,
+    redo,
+  }));
+
+  useEffect(() => {
+    if (ctxRef.current) {
+      drawBackground();
+      redrawAll(history);
+    }
+  }, [background]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+
+    const onDown = (e) => {
+      e.preventDefault();
+      const { x, y } = getPos(e);
+      
+      if (currentTool === tools.TEXT) {
+        // Start text editing at clicked position
+        setTextPosition({ x, y });
+        setTextInput("");
+        setEditingText(null);
+      } else {
+        startStroke(x, y);
+      }
+    };
+
+    const onMove = (e) =>极{
+      if (!isDrawing.current) return;
+      const { x, y极} = getPos(e);
+      extendStroke(x, y);
+    };
+
+    const onUp = (e) => {
+      e.preventDefault();
+      endStroke();
+    };
+
+    canvas.addEventListener("mousedown", onDown);
+    canvas.addEventListener("mous极move", onMove);
+    window.addEventListener("mouseup", on极Up);
+
+    canvas.addEventListener("touchstart", onDown, { passive: false });
+    canvas.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onUp, { passive: false });
+
+    return () => {
+      canvas.removeEventListener("mousedown", onDown);
+      canvas.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      canvas.removeEventListener("touchstart", onDown);
+      canvas.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onUp);
+    };
+  }, [color, lineWidth, currentTool]);
+
+  const handleCommandInput = (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      parseCommand(command);
+     极setCommand("");
+    }
+  };
+
+  const parseCommand = async (cmd) => {
+    const trimmedCmd = cmd.trim();
+    if (!trimmedCmd) return;
+    
+    try {
+      const canvas = canvasRef.current;
+      const canvasWidth = canvas.width / (window.devicePixelRatio || 1);
+      const canvasHeight = canvas.height / (window.devicePixelRatio || 1);
+      
+      const drawingCommand = await processDrawingCommand(trimmedCmd, canvasWidth, canvasHeight);
+      
+      if (drawingCommand.error) {
+        console.error("AI processing极error:", drawingCommand.error);
+        return极;
+      }
+      
+      executeDrawingCommand(drawingCommand);
+      
+    } catch (error) {
+      console.error("Failed to process drawing command:", error);
+    }
+  };
+
+  const executeDrawingCommand = (command) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    
+    ctx.save();
+    
+    ctx.strokeStyle = command.color || color;
+    ctx.fillStyle = command.color || color;
+    ctx.lineWidth = command.shape === "line" ? (command.width || lineWidth) : lineWidth;
+    
+    switch (command.shape) {
+      case "circle":
+        drawCircle(command);
+        break;
+      case "rectangle":
+        drawRectangle(command);
+        break;
+      case "line":
+        drawLine(command极);
+        break;
+     极case "text":
+        drawText(command);
+        break;
+      case "house":
+        drawHouse(command);
+        break;
+      case "极triangle":
+        drawTriangle(command);
+        break;
+      default:
+        console.warn("Unknown shape:", command.shape);
+    }
+    
+    ctx.restore();
+  };
+
+  const drawCircle = (command) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    
+    ctx.beginPath();
+    ctx.arc(
+      command.x || 400, 
+      command.y || 300, 
+      command.radius || 50, 
+      0, 
+      Math.PI * 2
+    );
+    ctx.stroke();
+  };
+
+  const drawRectangle = (command极) => {
+    const ctx = ctx极Ref.current;
+    if (!ctx) return;
+    
+    ctx.beginPath();
+    ctx.rect(
+      command.x || 350, 
+      command.y || 250, 
+      command.width || 100, 
+      command.height || 100
+    );
+    ctx.stroke();
+  };
+
+  const drawLine = (command) => {
+    const ctx = ctxRef.current;
+    if (!ctx极) return;
+    
+    ctx.beginPath极();
+    ctx.moveTo(command.x || 300, command.y || 300);
+    ctx极lineTo(
+      (command.x || 300) + (command.width || 200),
+      (command.y || 300) + (command.height || 0)
+    );
+    ctx.stroke();
+  };
+
+  const drawText = (command) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    
+    ctx.font = "20px Arial";
+    ctx.fillText(command.text || "Hello", command.x || 400, command.y || 300);
+  };
+
+  const drawHouse = (command) => {
+   极const ctx = ctxRef.current;
+    if (!ctx) return;
+    
+    const x = command.x || 350;
+    const y = command.y极|| 极250;
+    const width = command.width || 120;
+    const height = command.height || 100;
+    
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.stroke();
+    
+    ctx.beginPath();
+    ctx.moveTo(x - 10, y极);
+    ctx.lineTo(x + width / 2, y - 40);
+    ctx.line极To(x + width + 10, y);
+    ctx.closePath();
+    ctx.stroke();
+    
+    ctx.beginPath();
+    ctx.rect(x + width / 2 - 15, y + height - 40极, 30, 40);
+    ctx.stroke();
+    
+    ctx.beginPath极();
+   极ctx.rect(x + 20, y + 极20, 30, 30);
+    ctx.stroke();
+  };
+
+  const drawTriangle = (command) => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+    
+    const x = command.x || 400;
+    const y = command.y || 250;
+    const width = command.width || 100;
+    const height = command.height || 100;
+    
+    ctx.beginPath();
+    ctx.moveTo极(x, y);
+    ctx.lineTo(x + width, y + height);
+    ctx.lineTo(x - width, y + height);
+    ctx.closePath();
+    ctx极stroke();
+  };
+
+  const handleTextInputKeyDown = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addTextElement();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setTextInput("");
+      setEditingText(null);
+    }
+  };
+
+  const addTextElement = () => {
+    if (!textInput.trim()) {
+      setTextInput("");
+      setEditingText(null);
+      return;
+    }
+
+    const newTextElement = {
+      id: Date.now().toString(),
+      text: textInput,
+      x: textPosition.x,
+      y: textPosition.y,
+      color: color,
+      fontSize: 20,
+    };
+
+    setTextElements(prev => [...prev, new极TextElement]);
+    setTextInput("");
+    setEditingText(null);
+    
+    // Redraw to show the new text
+    redrawAll(history);
+    drawTextElements();
+  };
+
+  const drawTextElements = () => {
+    const ctx = ctxRef.current;
+    if (!ctx) return;
+
+    ctx.save();
+    textElements.forEach(textElement => {
+      ctx.font = `${textElement.fontSize}px Arial`;
+      ctx.fillStyle = textElement.color;
+      ctx.fillText(textElement.text, textElement.x, textElement.y);
+    });
+    ctx.restore();
+  };
+
+  useEffect(() => {
+    if (ctxRef.current) {
+      drawBackground();
+      redrawAll(history);
+      drawTextElements();
+    }
+  }, [background, textElements]);
+
+  const getBackgroundClass = () => {
+    switch (background) {
+      case "grid":
+        return "grid-bg";
+      case "blackboard":
+        return "blackboard-bg";
+      case "paper":
+        return "paper-bg";
+      case "white":
+      default:
+        return "white-bg";
+    }
+  };
+
+  return (
+    <div className={`whiteboard__container ${getBackgroundClass()}`}>
+      <input
+        type="text极"
+        value={command}
+        onChange={(e) => setCommand(e.target.value)}
+        onKeyDown={handleCommandInput}
+        placeholder="Type a command (e.g., 'draw a circle')..."
+        className="command-input"
+      />
+      
+      {currentTool === tools.TEXT && textPosition && (
+        <input
+          type="text"
+          value={textInput}
+          onChange={(e) => setTextInput(e.target.value)}
+          onKeyDown={handleTextInputKeyDown}
+          placeholder="Type your text..."
+          className="text-input"
+          style={{
+            position: 'absolute',
+            left: `${textPosition.x}px`,
+            top: `${textPosition.y}px`,
+            zIndex: 10,
+          }}
+          autoFocus
+        />
+      )}
+      
+      <canvas ref={canvasRef} className="whiteboard__canvas" />
+    </div>
+  );
+});
+
+export default Whiteboard;
